@@ -75,7 +75,7 @@ async function getList(page, q, kategori) {
     const link = (c.match(/href="(https?:\/\/mui\.or\.id\/baca\/pertanyaan\/([0-9a-f-]{36}))"/i) || []);
     if (!link[1]) continue;
     const h3 = [...c.matchAll(/<h3[^>]*>([\s\S]*?)<\/h3>/gi)].map((m) => clean(m[1]));
-    const ps = [...c.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => clean(m[1]));
+    const ps = [...c.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => clean(m[1]));
     const loc = c.match(/<\/h3>\s*<div[^>]*>([\s\S]*?)<\/div>/i);
     const cat = c.match(/<a[^>]*kategori=([a-z0-9-]+)[^>]*>([\s\S]*?)<\/a>/i);
     items.push({
