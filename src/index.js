@@ -4,6 +4,7 @@
  * Endpoint:
  *   GET /list?page=1&q=kata&kategori=puasa   -> daftar pertanyaan (12 per halaman)
  *   GET /detail?id=<uuid>                     -> isi lengkap jawaban
+ *   GET /halal?produk=mi&produsen=&nomor=&page=1 -> produk halal LPPOM MUI (halalmui.org)
  *
  * Sumber: https://mui.or.id/info-pertanyaan (server-rendered, tanpa API & tanpa CORS)
  */
@@ -37,7 +38,16 @@ export default {
 
     let data;
     try {
-      if (url.pathname === "/detail") {
+      if (url.pathname === "/halal") {
+        const produk = (url.searchParams.get("produk") || "").trim().slice(0, 80);
+        const produsen = (url.searchParams.get("produsen") || "").trim().slice(0, 80);
+        const nomor = (url.searchParams.get("nomor") || "").trim().slice(0, 60);
+        if (produk.length < 2 && produsen.length < 2 && nomor.length < 4)
+          return json({ error: "Isi nama produk/produsen (min. 2 huruf) atau nomor sertifikat" }, 400, cors);
+        const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+        const per = Math.min(48, Math.max(6, parseInt(url.searchParams.get("per") || "12", 10) || 12));
+        data = await getHalal(produk, produsen, nomor, page, per, ctx);
+      } else if (url.pathname === "/detail") {
         const id = (url.searchParams.get("id") || "").toLowerCase();
         if (!/^[0-9a-f-]{36}$/.test(id)) return json({ error: "id tidak valid" }, 400, cors);
         data = await getDetail(id);
@@ -119,6 +129,55 @@ async function getDetail(id) {
     jawabanHtml: jawaban,
     gambar: ogImg ? ogImg[1] : "",
     sumber: src,
+  };
+}
+
+/* ---------- Produk Halal (LPPOM MUI) ---------- */
+const HALAL_SOURCE = "https://halalmui.org/produk-halal/";
+const HALAL_TTL = 21600; // 6 jam
+
+async function getHalal(produk, produsen, nomor, page, per, ctx) {
+  const u = new URL(HALAL_SOURCE);
+  u.searchParams.set("post_type", "produk-halal");
+  u.searchParams.set("nama_product", produk);
+  u.searchParams.set("nama_produsen", produsen);
+  u.searchParams.set("certified_no", nomor);
+
+  // simpan daftar lengkap hasil parsing (halaman sumber bisa ~2 MB)
+  const key = new Request("https://cache.local/halal?" + u.searchParams.toString());
+  let all;
+  const hit = await caches.default.match(key);
+  if (hit) {
+    all = await hit.json();
+  } else {
+    const html = await fetchText(u.toString());
+    all = [];
+    const chunks = html.split(/class="product-list-item"/i).slice(1);
+    for (const c of chunks) {
+      const btn = c.match(/<button[^>]*view-detail[^>]*>/i);
+      const attr = (n) => {
+        const m = btn && btn[0].match(new RegExp("data-" + n + '="([^"]*)"', "i"));
+        return m ? clean(m[1]) : "";
+      };
+      const name = attr("nama") || clean((c.match(/<h5[^>]*product-name[^>]*>([\s\S]*?)<\/h5>/i) || [])[1] || "");
+      const no = attr("sertifikat") || clean((c.match(/product-sertificate-number[^>]*>([\s\S]*?)<\/p>/i) || [])[1] || "");
+      const prod = attr("produsen") || clean((c.match(/<h6[^>]*product-value[^>]*>([\s\S]*?)<\/h6>/i) || [])[1] || "");
+      const tgl = clean((c.match(/<h4[^>]*product-value[^>]*>([\s\S]*?)<\/h4>/i) || [])[1] || "");
+      if (name || no) all.push({ nama: name, nomor: no, produsen: prod, tanggal: tgl });
+    }
+    ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(all), {
+      headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${HALAL_TTL}` },
+    })));
+  }
+
+  const total = all.length;
+  const lastPage = Math.max(1, Math.ceil(total / per));
+  const p = Math.min(page, lastPage);
+  return {
+    page: p, lastPage, total, per,
+    query: { produk, produsen, nomor },
+    items: all.slice((p - 1) * per, p * per),
+    sumber: u.toString(),
   };
 }
 
