@@ -42,8 +42,12 @@ export default {
         const produk = (url.searchParams.get("produk") || "").trim().slice(0, 80);
         const produsen = (url.searchParams.get("produsen") || "").trim().slice(0, 80);
         const nomor = (url.searchParams.get("nomor") || "").trim().slice(0, 60);
-        if (produk.length < 2 && produsen.length < 2 && nomor.length < 4)
-          return json({ error: "Isi nama produk/produsen (min. 2 huruf) atau nomor sertifikat" }, 400, cors);
+        // catatan: pencarian nomor di halalmui.org tidak berfungsi, jadi nomor hanya dipakai
+        // untuk menyaring hasil pencarian nama produk / produsen.
+        if (produk.length < 2 && produsen.length < 2)
+          return json({ error: nomor
+            ? "Pencarian nomor sertifikat saja belum didukung sumber data LPPOM. Isi juga nama produk atau produsen."
+            : "Isi nama produk atau produsen (minimal 2 huruf)." }, 400, cors);
         const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
         const per = Math.min(48, Math.max(6, parseInt(url.searchParams.get("per") || "12", 10) || 12));
         data = await getHalal(produk, produsen, nomor, page, per, ctx);
@@ -141,7 +145,7 @@ async function getHalal(produk, produsen, nomor, page, per, ctx) {
   u.searchParams.set("post_type", "produk-halal");
   u.searchParams.set("nama_product", produk);
   u.searchParams.set("nama_produsen", produsen);
-  u.searchParams.set("certified_no", nomor);
+  u.searchParams.set("certified_no", "");
 
   // simpan daftar lengkap hasil parsing (halaman sumber bisa ~2 MB)
   const key = new Request("https://cache.local/halal?" + u.searchParams.toString());
@@ -168,6 +172,12 @@ async function getHalal(produk, produsen, nomor, page, per, ctx) {
     ctx.waitUntil(caches.default.put(key, new Response(JSON.stringify(all), {
       headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${HALAL_TTL}` },
     })));
+  }
+
+  if (nomor) {
+    const norm = (s) => String(s || "").replace(/\D/g, "");
+    const n = norm(nomor);
+    if (n) all = all.filter((it) => norm(it.nomor).includes(n));
   }
 
   const total = all.length;
